@@ -8,6 +8,9 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="تقييم المتميزين">
 <meta name="robots" content="noindex,nofollow">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" type="image/png" href="icon.png">
 <title>نظام تقييم واختيار الموظف المتميز</title>
 <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800;900&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <style>
@@ -527,7 +530,12 @@ function fromLegacy(old,evaluator){const out=[];for(const d in old){(old[d].eval
 /* ================= النموذج ================= */
 function syncDept(){['empDept','newMgrDept'].forEach(id=>document.querySelectorAll('#'+id+'Tiles input').forEach(i=>{i.checked=i.value===$(id).value;i.parentNode.classList.toggle('on',i.checked)}));
   ['empDept','newMgrDept'].forEach(id=>{$(id+'Cur').textContent=$(id).value||'اختر الإدارة'})}
+const QN=['الأول','الثاني','الثالث','الرابع'];
+function periodInfo(){const d=new Date(),y=d.getFullYear(),q=Math.floor(d.getMonth()/3),f=i=>{const n=y*4+q+i;return `الربع ${QN[n%4]} (Q${n%4+1}) ${Math.floor(n/4)}`};
+  return {cur:f(0),list:[f(-1),f(0),f(1),`التقييم السنوي ${y}`,...(q===0?[`التقييم السنوي ${y-1}`]:[])]}}
+function resetPeriod(){const p=periodInfo();$('evalPeriod').innerHTML=p.list.map(x=>`<option value="${x}">${x}${x===p.cur?' — الحالي':''}</option>`).join('');$('evalPeriod').value=p.cur}
 function buildForm(){
+  resetPeriod();
   const opts=Object.keys(DEPTS).map(d=>`<option value="${esc(d)}">${esc(d)} (${DEPTS[d]})</option>`).join('');
   $('empDept').innerHTML=opts;$('newMgrDept').innerHTML=opts;
   ['empDept','newMgrDept'].forEach(id=>{const box=$(id+'Tiles');
@@ -569,7 +577,7 @@ async function saveRecord(){
   toast(`${editingId?'تم تحديث':'تم اعتماد'} تقييم (${name}) بنجاح${rec.ev?` — ${rec.ev} شاهد مؤرشف`:''}`,'ok');
   resetForm();refreshCounters()}
 
-function resetForm(){['empName','empNo','empNotes'].forEach(i=>$(i).value='');CRITERIA.forEach((_,i)=>$('s'+i).value='');
+function resetForm(){if(editingId)resetPeriod();['empName','empNo','empNotes'].forEach(i=>$(i).value='');CRITERIA.forEach((_,i)=>$('s'+i).value='');
   pending=[];renderPending();$('evExisting').textContent='';editingId=null;$('editBanner').style.display='none';
   $('saveBtn').innerHTML='💾 حفظ واعتماد';calc()}
 
@@ -645,6 +653,12 @@ const shareType=()=>{if(!navigator.canShare)return null;try{const f=new File(['x
 function openSend(){
   if(!records.length)return toast('احفظ تقييماً واحداً على الأقل أولاً','warn');
   closeModal('recModal');openModal('sendModal');prepareReport()}
+function reportText(){
+  const L='━━━━━━━━━━━━━━━━━━',ps=[...new Set(records.map(r=>r.period))];
+  let t=`تقرير تقييم الموظف المتميز\n${L}\nالمقيّم: ${mgr.name}\n${mgr.dept?`الإدارة: ${mgr.dept}\n`:''}التاريخ: ${fmtDate(new Date())}\nعدد المقيَّمين: ${records.length} | المتميزون: ${records.filter(isEx).length}\n`;
+  for(const p of ps){t+=`\n📅 ${p||'فترة غير محددة'}\n`;records.filter(r=>r.period===p).sort((a,b)=>b.total-a.total).forEach((r,i)=>{t+=`${i+1}. ${r.name}${r.dept!==mgr.dept?` (${r.dept})`:''}: ${(+r.total).toFixed(1)}% - ${T(tierOf(r)).s}\n`})}
+  return t+`\n${L}\nلصاحب الصلاحية: احفظ هذا الملف في جهازك، ثم افتح النظام واضغط «دمج التقارير» واختره.\nالجزء التالي بيانات للنظام، لا تعدّلها ولا تحذفها.\n${L}\n\n\n\n`}
+function parseReport(t){const i=t.indexOf('{"app":"excellent-employee-eval"');return JSON.parse(i<0?t.replace(/^\ufeff/,''):t.slice(i,t.lastIndexOf('}')+1))}
 async function prepareReport(){
   const tok=++repTok;repBlob=null;$('shareBtn').disabled=$('saveFileBtn').disabled=true;$('shareBtn').style.display=shareType()?'':'none';
   $('sendNote').textContent='جارٍ تجهيز الملف…';
@@ -655,12 +669,12 @@ async function prepareReport(){
   if(tok!==repTok||!mgr)return;
   const now=new Date(),d2=n=>String(n).padStart(2,'0');
   const payload={app:'excellent-employee-eval',version:3,exportedAt:now.toISOString(),manager:{name:mgr.name,dept:mgr.dept},hasEvidence:evOk,records,evidence};
-  repBlob=new Blob([JSON.stringify(payload)],{type:'text/plain'});
+  repBlob=new Blob(['\ufeff'+reportText()+JSON.stringify(payload)],{type:'text/plain'});
   const clean=t=>String(t||'').replace(/[^\p{L}\p{N} _-]/gu,' ').replace(/ +/g,' ').trim();
   repName=`تقرير ${clean(mgr.dept)||'التقييم'} - ${clean(mgr.name)} - ${now.getFullYear()}-${d2(now.getMonth()+1)}-${d2(now.getDate())}.txt`;
   $('sendSum').innerHTML=base+`<br>الشواهد: <b>${evidence.length}</b> · حجم الملف: <b>${fmtSize(repBlob.size)}</b>`;
   $('shareBtn').disabled=$('saveFileBtn').disabled=false;
-  $('sendNote').textContent=shareType()?'اضغط «إرسال الآن» واختر واتساب أو البريد، ثم اختر صاحب الصلاحية. لا تفتح الملف ولا تعدّله.':'احفظ الملف، ثم أرسله كمستند 📎 إلى صاحب الصلاحية. لا تفتح الملف ولا تعدّله.'}
+  $('sendNote').textContent=shareType()?'اضغط «إرسال الآن» واختر واتساب أو البريد، ثم اختر صاحب الصلاحية. لا تعدّل محتوى الملف.':'احفظ الملف، ثم أرسله كمستند 📎 إلى صاحب الصلاحية. لا تعدّل محتوى الملف.'}
 function markSent(){mgr.sent=new Date().toISOString();lsSet(K_MGRS,managers().map(m=>m.id===mgr.id?Object.assign(m,{sent:mgr.sent}):m));renderFlow()}
 async function shareReport(){if(!repBlob)return;
   try{await navigator.share({files:[new File([repBlob],repName,{type:'text/plain'})]});markSent();closeModal('sendModal');toast('تم تجهيز التقرير للإرسال — تأكد من وصوله','ok')}
@@ -678,7 +692,7 @@ function renderFlow(){if(!mgr)return;const c=$('flowCard');
 const readText=f=>new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=rej;r.readAsText(f)});
 async function importData(ev){const files=[...ev.target.files];ev.target.value='';if(!files.length)return;
   let added=0,updated=0,skipped=0,nfiles=0,bad=0;const froms=new Set();toast('جارٍ دمج التقارير…');
-  for(const file of files){try{const data=JSON.parse(await readText(file));let incoming=[],evid=[],from='';
+  for(const file of files){try{const data=parseReport(await readText(file));let incoming=[],evid=[],from='';
       if(data&&data.app==='excellent-employee-eval'){incoming=data.records||[];evid=data.evidence||[];from=(data.manager&&data.manager.name)||''}
       else incoming=fromLegacy(data,'ملف مستورد');
       if(from)froms.add(from);const map={};
@@ -781,8 +795,9 @@ $('roleBox').onchange=()=>{document.querySelectorAll('#roleBox label').forEach(l
 (function installTip(){const ua=navigator.userAgent,ios=/iPhone|iPad|iPod/.test(ua),and=/Android/.test(ua);
   const app=navigator.standalone||(window.matchMedia&&matchMedia('(display-mode: standalone)').matches);
   if(app||!/^https/.test(location.protocol)||managers().length||!(ios||and))return;
-  $('installTip').innerHTML='<b>📲 ثبّته كتطبيق قبل إنشاء الحساب</b><br>'+(ios?'اضغط زر المشاركة في Safari، ثم «إضافة إلى الشاشة الرئيسية»، وافتحه من الأيقونة.':'اضغط قائمة Chrome (⋮)، ثم «إضافة إلى الشاشة الرئيسية»، وافتحه من الأيقونة.');
+  $('installTip').innerHTML='<b>📲 لاستخدامه كتطبيق مستقل (اختياري)</b><br>'+'قبل إنشاء الحساب: '+(ios?'اضغط زر المشاركة في Safari، ثم «إضافة إلى الشاشة الرئيسية»، وافتحه من الأيقونة.':'اضغط قائمة Chrome (⋮)، ثم «إضافة إلى الشاشة الرئيسية»، وافتحه من الأيقونة.');
   $('installTip').style.display='block'})();
+if('serviceWorker' in navigator&&window.isSecureContext&&/^http/.test(location.protocol))navigator.serviceWorker.register('sw.js').catch(()=>{});
 (function autoLogin(){const last=lsGet(K_LAST,null),m=managers().find(x=>x.id===last);if(m&&!m.pin)enter(m)})();
 </script>
 </body>
